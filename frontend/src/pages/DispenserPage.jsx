@@ -61,8 +61,9 @@ export default function DispenserPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [device?.active_command_id]);
 
-  useInterval(() => devices.reload({ silent: true }), 5000);
-  const active = command && !TERMINAL.includes(command.status);
+  // Don't refresh in the background while a dialog is open (it would reset the form).
+  const dialogOpen = !!modals.container || modals.settings || modals.add;
+  useInterval(() => devices.reload({ silent: true }), dialogOpen ? null : 5000);  const active = command && !TERMINAL.includes(command.status);
   const planActive = plan && ["proposed", "serving"].includes(plan.status);
   useInterval(async () => {
     try {

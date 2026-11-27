@@ -94,7 +94,7 @@ export function ConfigureContainerModal({ open, onClose, device, container, onSa
       setHw({ slot_number: String(slot), servo_channel: String(servo), open_angle: "70", closed_angle: "0", is_enabled: true });
       setHwOpen(true);
     }
-  }, [open, container, device]);
+  }, [open, container?.id]);
 
   useEffect(() => {
     if (!open || q.length < 2) { setResult(null); return undefined; }
@@ -104,16 +104,20 @@ export function ConfigureContainerModal({ open, onClose, device, container, onSa
     lookupApi.identify(q)
       .then((r) => {
         if (cancelled) return;
-        setResult(r);
-        // Keep the current food selected when editing; otherwise suggest the best match.
-        const current = container?.food && r.candidates.find((c) => c.food_id === container.food.id);
-        setPicked(current || r.candidates[0] || null);
+               setResult(r);
+        // Keep the user's choice if it's still in the list; otherwise the current food, else the best match.
+        const key = (c) => c.food_id || c.external_id;
+        setPicked((prev) => {
+          if (prev && r.candidates.some((c) => key(c) === key(prev))) return prev;
+          const current = container?.food && r.candidates.find((c) => c.food_id === container.food.id);
+          return current || r.candidates[0] || null;
+        });
       })
       .catch((e) => !cancelled && setSearchError(errorMessage(e)))
       .finally(() => !cancelled && setSearching(false));
     return () => { cancelled = true; };
-  }, [q, open, container]);
-
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, open, container?.id]);
   const choosePhoto = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
