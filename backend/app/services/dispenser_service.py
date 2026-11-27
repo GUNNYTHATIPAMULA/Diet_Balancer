@@ -79,7 +79,8 @@ def ascii_label(text: str | None, limit: int = 21) -> str:
 
 def accuracy(cmd: DispensingCommand) -> dict:
     """Compare the MEASURED weight with the target using the tolerance sent with the command."""
-    if cmd.command_type != CommandType.dispense or cmd.target_weight_g is None or cmd.dispensed_weight_g is None:
+    if (cmd.command_type != CommandType.dispense or cmd.target_weight_g is None or cmd.dispensed_weight_g is None
+            or (cmd.parameters or {}).get("manual")):
         return {}
     s = (cmd.parameters or {}).get("settings", {})
     pct = float(s.get("tolerance_percent", get_settings().DISPENSE_TOLERANCE_PERCENT))
@@ -134,7 +135,7 @@ def check_device_ready(db: Session, device: Device) -> None:
 def _auto_tune(db: Session, cmd: DispensingCommand) -> None:
     """Learn how much food keeps falling after the gate closes, per container."""
     params = cmd.parameters or {}
-    if not params.get("settings", {}).get("auto_tune_inflight", True) or cmd.container is None:
+    if params.get("manual") or not params.get("settings", {}).get("auto_tune_inflight", True) or cmd.container is None:
         return
     measured, target = _f(cmd.dispensed_weight_g), _f(cmd.target_weight_g)
     used = params.get("inflight_g_used")
@@ -217,6 +218,7 @@ def command_out(db: Session, cmd: DispensingCommand, with_logs: bool = True) -> 
         duration_ms=cmd.duration_ms, meal_entry_id=_meal_entry_id(db, cmd), created_at=cmd.created_at,
         acknowledged_at=cmd.acknowledged_at, completed_at=cmd.completed_at, expires_at=cmd.expires_at, logs=logs,
         meal_plan_id=cmd.meal_plan_id, sequence=cmd.sequence, nutrition=measured_nutrition(cmd), **accuracy(cmd),
+        manual=bool((cmd.parameters or {}).get("manual")),
     )
 
 
@@ -281,7 +283,9 @@ def create_command(db: Session, user: User, data: CommandCreate, idempotency_key
             raise ValidationFailedError("Choose a container on this dispenser.", code="unknown_container")
         if not container.is_enabled:
             raise ValidationFailedError(f"{container.label} is disabled.", code="container_disabled")
-        if not settings.DISPENSE_MIN_G <= data.target_weight_g <= settings.DISPENSE_MAX_G:
+        if data.manual:
+            data.target_weight_g = settings.DISPENSE_MAX_G  # safety cap only; the user closes the gate
+        elif not settings.DISPENSE_MIN_G <= data.target_weight_g <= settings.DISPENSE_MAX_G:
             raise ValidationFailedError(
                 f"Enter an amount between {settings.DISPENSE_MIN_G:g} g and {settings.DISPENSE_MAX_G:g} g.",
                 code="target_out_of_range")
@@ -289,6 +293,8 @@ def create_command(db: Session, user: User, data: CommandCreate, idempotency_key
             raise ValidationFailedError(f"Assign a food to {container.label} so it can be added to your log.",
                                         code="container_without_food")
     params = build_params(container, dispense_settings)
+    if data.manual:
+        params["manual"] = True
 
     now = utcnow()
     cmd = DispensingCommand(
@@ -355,7 +361,10 @@ def cancel_command(db: Session, user: User, command_id: uuid.UUID) -> CommandOut
         _on_terminal(db, cmd)
     else:
         cmd.cancel_requested = True
-        _log(db, cmd, "cancel_requested", "Stop requested. The dispenser will close and report the measured weight.")
+        if (cmd.parameters or {}).get("manual"):
+            _log(db, cmd, "close_requested", "Close requested. The dispenser will close, weigh and log what was served.")
+        else:
+            _log(db, cmd, "cancel_requested", "Stop requested. The dispenser will close and report the measured weight.")
     db.commit()
     return command_out(db, cmd)
 
@@ -416,6 +425,7 @@ def next_command(db: Session, device: Device) -> DeviceCommandOut | None:
     return DeviceCommandOut(
         command_id=cmd.id, type=cmd.command_type, target_weight_g=_f(cmd.target_weight_g),
         label=p.get("label") or None, meal_position=cmd.sequence if cmd.meal_plan_id else None, meal_total=meal_total,
+        manual=bool(p.get("manual")),
         servo_channel=p.get("servo_channel"), open_angle=p.get("open_angle"), closed_angle=p.get("closed_angle"),
         settings=DispenseSettings(**p.get("settings", {})), expires_at=cmd.expires_at,
     )
@@ -465,7 +475,8 @@ def progress(db: Session, device: Device, command_id: uuid.UUID, data: ProgressI
     if device.emergency_stop_active:
         return ProgressOut(abort=True, reason="emergency_stop")
     if cmd.cancel_requested:
-        return ProgressOut(abort=True, reason="cancel_requested")
+        manual = (cmd.parameters or {}).get("manual")
+        return ProgressOut(abort=True, reason="manual_close" if manual else "cancel_requested")
     return ProgressOut(abort=False, reason=None)
 
 

@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Query, status
 
 from app.api.deps import CurrentUser, DbSession
-from app.schemas.meal_plan import MealPlanCreate, MealPlanOut, ServeMealIn
+from app.schemas.meal_plan import ManualMealIn, MealPlanCreate, MealPlanOut, ServeMealIn
 from app.services import meal_plan_service
 
 router = APIRouter(prefix="/dispenser/meal-plans", tags=["meal plans"])
@@ -13,6 +13,12 @@ router = APIRouter(prefix="/dispenser/meal-plans", tags=["meal plans"])
 def generate(data: MealPlanCreate, user: CurrentUser, db: DbSession):
     """Generate My Meal: portions from the containers' foods for this user's remaining targets."""
     return meal_plan_service.generate(db, user, data)
+
+
+@router.post("/selected", response_model=MealPlanOut, status_code=status.HTTP_201_CREATED)
+def serve_selected(data: ManualMealIn, user: CurrentUser, db: DbSession):
+    """Serve several chosen containers in one go (each one measured and logged)."""
+    return meal_plan_service.serve_selected(db, user, data)
 
 
 @router.get("", response_model=list[MealPlanOut])

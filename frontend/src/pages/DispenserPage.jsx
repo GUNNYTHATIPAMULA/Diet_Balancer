@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertOctagon, Cpu, Gauge, Plus, RotateCcw, Scale, Settings2, ShieldCheck, Wifi, WifiOff, Trash2 } from "lucide-react";
+import { AlertOctagon, CheckSquare, Cpu, Gauge, Plus, RotateCcw, Scale, Settings2, ShieldCheck, Wifi, WifiOff, Trash2 } from "lucide-react";
 import { devicesApi, dispenserApi, mealPlansApi } from "../api/devices";
 import { errorMessage } from "../api/client";
 import { useAsync } from "../hooks/useAsync";
 import { useInterval } from "../hooks/useInterval";
 import { useToast } from "../context/ToastContext";
-import { mealLabel } from "../utils/constants";
+import { MEAL_TYPES, mealLabel } from "../utils/constants";
 import { newIdempotencyKey, relativeTime, todayISO } from "../utils/format";
 import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/Button";
@@ -37,6 +37,9 @@ export default function DispenserPage() {
   const [busy, setBusy] = useState(false);
   const [modals, setModals] = useState({ add: false, container: null, settings: false, remove: false, stop: false });
   const pendingKey = useRef(null);
+  const [selected, setSelected] = useState({});   // container id -> true (for "Serve selected")
+  const amounts = useRef({});                     // container id -> grams typed on its card
+  const [selectedMeal, setSelectedMeal] = useState(defaultMealType());
 
   const list = devices.data || [];
   const device = list.find((d) => d.id === selectedId) || list[0];
@@ -63,7 +66,8 @@ export default function DispenserPage() {
 
   // Don't refresh in the background while a dialog is open (it would reset the form).
   const dialogOpen = !!modals.container || modals.settings || modals.add;
-  useInterval(() => devices.reload({ silent: true }), dialogOpen ? null : 5000);  const active = command && !TERMINAL.includes(command.status);
+  useInterval(() => devices.reload({ silent: true }), dialogOpen ? null : 5000);
+  const active = command && !TERMINAL.includes(command.status);
   const planActive = plan && ["proposed", "serving"].includes(plan.status);
   useInterval(async () => {
     try {
@@ -111,6 +115,29 @@ export default function DispenserPage() {
   const dispense = (container, grams, meal) =>
     send({ device_id: device.id, command_type: "dispense", container_id: container.id, target_weight_g: grams, meal_type: meal, consumed_on: todayISO(), log_to_meals: true });
   const tare = () => send({ device_id: device.id, command_type: "tare" });
+  // Open & hold: the gate stays open until the user presses "Close gate"; the measured amount is logged.
+  const openAndHold = (container, meal) =>
+    send({ device_id: device.id, command_type: "dispense", container_id: container.id, manual: true,
+      meal_type: meal || defaultMealType(), consumed_on: todayISO(), log_to_meals: true });
+  const addMore = (cmd) => openAndHold({ id: cmd.container_id }, cmd.meal_type);
+  const serveSelected = async () => {
+    const items = Object.keys(selected).filter((id) => selected[id])
+      .map((id) => ({ container_id: id, grams: amounts.current[id] || 0 }));
+    const bad = items.find((i) => i.grams < 5 || i.grams > 500);
+    if (bad) return toast.error("Each selected container needs an amount between 5 and 500 g.");
+    setBusy(true);
+    try {
+      const p = await mealPlansApi.serveSelected({ device_id: device.id, meal_type: selectedMeal, consumed_on: todayISO(), items });
+      setCommand(null);
+      setPlan(p);
+      setSelected({});
+      devices.reload({ silent: true });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const cancel = async () => {
     setBusy(true);
@@ -256,7 +283,7 @@ export default function DispenserPage() {
 
       {(plan && plan.status !== "proposed") || command ? (
         <LiveDispensing plan={plan && plan.status !== "proposed" ? plan : null} command={plan ? null : command} busy={busy}
-          onStopMeal={stopMeal} onCancelCommand={cancel} onLogMeasured={logMeasured}
+          onStopMeal={stopMeal} onCancelCommand={cancel} onLogMeasured={logMeasured} onAddMore={disabledReason ? undefined : addMore}
           onEmergencyStop={() => setModals((m) => ({ ...m, stop: true }))}
           onDismiss={() => { setPlan(null); setCommand(null); }} />
       ) : null}
@@ -277,12 +304,40 @@ export default function DispenserPage() {
             Just type the food that’s inside (for example “rice” or “almonds”). The app identifies it and looks up its nutrition, then you choose which servo opens it.
           </EmptyState></div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {device.containers.map((c) => (
-              <ContainerCard key={c.id} container={c} busy={busy} defaultMeal={mealDefault} disabledReason={disabledReason}
-                onServe={dispense} onConfigure={(x) => setModals((m) => ({ ...m, container: x }))} />
-            ))}
-          </div>
+          <>
+            {(() => {
+              const withFood = device.containers.filter((c) => c.food && c.is_enabled);
+              const count = withFood.filter((c) => selected[c.id]).length;
+              return withFood.length > 1 && (
+                <div className="mb-3 flex flex-col gap-3 rounded-2xl border border-line bg-white px-4 py-3 sm:flex-row sm:items-center">
+                  <p className="flex-1 text-sm text-slate">
+                    {count ? <><span className="font-semibold text-ink">{count} selected.</span> Each is served with the amount on its card, one after another.</>
+                      : "Tick containers to serve several at once, or use each card’s own Serve."}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="ghost" icon={CheckSquare}
+                      onClick={() => setSelected(count === withFood.length ? {} : Object.fromEntries(withFood.map((c) => [c.id, true])))}>
+                      {count === withFood.length ? "Clear" : "Select all"}
+                    </Button>
+                    <select value={selectedMeal} onChange={(e) => setSelectedMeal(e.target.value)} className="field-input w-auto py-1.5 text-sm" aria-label="Log selected under">
+                      {MEAL_TYPES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    </select>
+                    <Button size="sm" icon={Gauge} disabled={!count || !!disabledReason} loading={busy} onClick={serveSelected}>
+                      Serve selected{count ? ` (${count})` : ""}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {device.containers.map((c) => (
+                <ContainerCard key={c.id} container={c} busy={busy} defaultMeal={mealDefault} disabledReason={disabledReason}
+                  onServe={dispense} onManual={openAndHold} onConfigure={(x) => setModals((m) => ({ ...m, container: x }))}
+                  selected={!!selected[c.id]} onToggleSelect={(id) => setSelected((s) => ({ ...s, [id]: !s[id] }))}
+                  onAmountChange={(id, g) => { amounts.current[id] = g; }} />
+              ))}
+            </div>
+          </>
         )}
       </section>
 

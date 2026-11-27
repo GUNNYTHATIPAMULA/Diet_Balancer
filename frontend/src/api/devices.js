@@ -43,5 +43,6 @@ export const mealPlansApi = {
   get: (id) => data(api.get(`/dispenser/meal-plans/${id}`)),
   latest: (device_id) => data(api.get("/dispenser/meal-plans", { params: { device_id, limit: 1 } })),
   serve: (id, items) => data(api.post(`/dispenser/meal-plans/${id}/serve`, { items })),
+  serveSelected: (body) => data(api.post("/dispenser/meal-plans/selected", body)),
   stop: (id) => data(api.post(`/dispenser/meal-plans/${id}/stop`)),
 };

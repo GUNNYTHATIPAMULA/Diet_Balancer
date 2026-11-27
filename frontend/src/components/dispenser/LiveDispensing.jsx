@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { AlertOctagon, CheckCircle2, CircleDashed, Clock, Loader2, OctagonX, XCircle } from "lucide-react";
+import { AlertOctagon, CheckCircle2, CircleDashed, Clock, DoorClosed, Loader2, OctagonX, Plus, XCircle } from "lucide-react";
 import { mealLabel } from "../../utils/constants";
 import { AccuracyBadge, MacroLine } from "../../utils/nutrition";
 import { Button } from "../ui/Button";
@@ -28,7 +28,7 @@ export function StatusPill({ status }) {
   return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${map[status]}`}>{Icon && <Icon className="h-3 w-3" aria-hidden />}{status}</span>;
 }
 
-function Step({ step, onLogMeasured, busy }) {
+function Step({ step, onLogMeasured, onAddMore, busy }) {
   const c = step.command;
   const s = c?.status || "queued";
   const [Icon, cls, text] = STATUS[s];
@@ -36,6 +36,7 @@ function Step({ step, onLogMeasured, busy }) {
   const live = s === "dispensing" ? c.last_progress_weight_g : null;
   const measured = c?.dispensed_weight_g;
   const target = c?.target_weight_g ?? step.grams;
+  const manual = !!c?.manual;
   const pct = target ? Math.min(((live ?? measured ?? 0) / target) * 100, 100) : 0;
   return (
     <li className={`rounded-2xl border px-4 py-3.5 ${active ? "border-river/40 bg-river-light/30" : "border-line bg-white"}`}>
@@ -47,19 +48,24 @@ function Step({ step, onLogMeasured, busy }) {
             {c && TERMINAL.includes(s) ? <AccuracyBadge command={c} /> : <span className="text-xs font-semibold text-slate">{text}</span>}
           </div>
           <dl className="num mt-2 grid grid-cols-3 gap-2 text-sm sm:max-w-md">
-            <div><dt className="text-xs text-slate">Requested</dt><dd className="font-semibold">{target} g</dd></div>
+            <div><dt className="text-xs text-slate">Requested</dt><dd className="font-semibold">{manual ? "Until you close" : `${target} g`}</dd></div>
             <div><dt className="text-xs text-slate">{TERMINAL.includes(s) ? "Measured" : "On the scale"}</dt>
               <dd className="font-semibold">{TERMINAL.includes(s) ? (measured != null ? `${measured} g` : "—") : live != null ? `${live} g` : "…"}</dd></div>
             <div><dt className="text-xs text-slate">Difference</dt>
               <dd className="font-semibold">{c?.difference_g != null ? `${c.difference_g > 0 ? "+" : ""}${c.difference_g} g` : "—"}</dd></div>
           </dl>
-          {active && (
+          {active && !manual && (
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-white sm:max-w-md" role="progressbar" aria-valuenow={Math.round(pct)} aria-label={`${step.food_name} progress`}>
               <div className="h-full rounded-full bg-leaf transition-[width] duration-500" style={{ width: `${pct}%` }} />
             </div>
           )}
           {s === "completed" && c.nutrition && <MacroLine n={c.nutrition} className="mt-2" />}
           {c?.error_message && s !== "completed" && <p className="mt-1.5 text-sm text-alert">{c.error_message}</p>}
+          {c && s === "completed" && onAddMore && c.container_id && (
+            <Button size="sm" variant="secondary" icon={Plus} className="mt-2 mr-2" disabled={busy} onClick={() => onAddMore(c)}>
+              Add more (open &amp; hold)
+            </Button>
+          )}
           {c && ["failed", "cancelled"].includes(s) && measured > 0.5 && !c.meal_entry_id && c.food_item_id && onLogMeasured && (
             <Button size="sm" variant="soft" className="mt-2" loading={busy} onClick={() => onLogMeasured(c)}>Log measured {measured} g</Button>
           )}
@@ -70,7 +76,7 @@ function Step({ step, onLogMeasured, busy }) {
 }
 
 /** Live view for a meal plan being served, or a single serve. */
-export function LiveDispensing({ plan, command, busy, onStopMeal, onCancelCommand, onEmergencyStop, onLogMeasured, onDismiss }) {
+export function LiveDispensing({ plan, command, busy, onStopMeal, onCancelCommand, onEmergencyStop, onLogMeasured, onAddMore, onDismiss }) {
   const ref = useRef(null);
   const operationId = plan?.id || command?.id;
   // Bring the live view on screen when a new serve starts (the Serve button may be far below).
@@ -89,7 +95,9 @@ export function LiveDispensing({ plan, command, busy, onStopMeal, onCancelComman
   const title = isTare ? "Zeroing the scale"
     : plan ? (finished ? { completed: "Meal served", partial: "Meal partly served", failed: "Meal not served", cancelled: "Meal stopped" }[plan.status]
       : `Serving your ${mealLabel(plan.meal_type).toLowerCase()}`)
-      : finished ? (command.status === "completed" ? "Served" : "Serve didn’t finish") : `Serving ${command.food_name}`;
+      : finished ? (command.status === "completed" ? "Served" : "Serve didn’t finish")
+        : command.manual ? `${command.food_name}: gate open` : `Serving ${command.food_name}`;
+  const manualOpen = !plan && command?.manual && !finished;
   const measured = plan?.measured_totals || (command?.status === "completed" ? command.nutrition : null);
 
   return (
@@ -100,19 +108,26 @@ export function LiveDispensing({ plan, command, busy, onStopMeal, onCancelComman
           <p className="text-sm text-slate">
             {isTare ? (finished ? "The scale now reads zero." : "Keep the bowl still…")
               : plan ? `${done} of ${steps.length} food${steps.length > 1 ? "s" : ""} served. Only measured amounts are logged.`
-                : "The dispenser measures what is actually served; that’s what gets logged."}
+                : manualOpen ? "Food is flowing. Press Close gate when you have enough; the measured amount is logged."
+                  : "The dispenser measures what is actually served; that’s what gets logged."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {!finished && <Button variant="danger" icon={AlertOctagon} onClick={onEmergencyStop}>Emergency stop</Button>}
           {!finished && plan && <Button variant="secondary" loading={busy} onClick={onStopMeal}>Stop meal</Button>}
-          {!finished && !plan && <Button variant="secondary" loading={busy} onClick={onCancelCommand}>{command.status === "pending" ? "Cancel" : "Stop"}</Button>}
+          {manualOpen && command.status !== "pending" && (
+            <Button size="lg" icon={DoorClosed} loading={busy} onClick={onCancelCommand}>Close gate</Button>
+          )}
+          {!finished && !plan && !(manualOpen && command.status !== "pending") && (
+            <Button variant="secondary" loading={busy} onClick={onCancelCommand}>{command.status === "pending" ? "Cancel" : "Stop"}</Button>
+          )}
           {finished && <Button variant="ghost" onClick={onDismiss}>Dismiss</Button>}
         </div>
       </div>
       {!isTare && (
         <ul className="space-y-2.5 p-6">
-          {steps.map((s, i) => <Step key={s.command?.id || i} step={s} busy={busy} onLogMeasured={onLogMeasured} />)}
+          {steps.map((s, i) => <Step key={s.command?.id || i} step={s} busy={busy} onLogMeasured={onLogMeasured}
+            onAddMore={finished ? onAddMore : undefined} />)}
         </ul>
       )}
       {finished && measured && !isTare && (

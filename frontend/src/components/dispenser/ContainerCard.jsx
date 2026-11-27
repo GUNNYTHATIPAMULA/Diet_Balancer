@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Gauge, Settings2 } from "lucide-react";
+import { Gauge, Hand, Settings2 } from "lucide-react";
 import { MEAL_TYPES } from "../../utils/constants";
 import { CATEGORY, CategoryTags, mediaUrl } from "../../utils/nutrition";
 import { Button } from "../ui/Button";
@@ -18,13 +18,17 @@ function FoodVisual({ container }) {
 }
 
 /** One physical container: what's inside, its nutrition per 100 g, and a quick Serve. */
-export function ContainerCard({ container, defaultMeal, disabledReason, busy, onServe, onConfigure }) {
+export function ContainerCard({ container, defaultMeal, disabledReason, busy, onServe, onManual, onConfigure,
+  selected = false, onToggleSelect, onAmountChange }) {
   const food = container.food;
   const [grams, setGrams] = useState("");
   const [meal, setMeal] = useState(defaultMeal);
   const [error, setError] = useState("");
   useEffect(() => { if (food) setGrams(String(Math.round(Math.min(Math.max(food.serving_size_g, 20), 200)))); }, [food?.id]);
   useEffect(() => setMeal(defaultMeal), [defaultMeal]);
+  // Tell the page the current amount, so "Serve selected" uses what's typed on each card.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { onAmountChange?.(container.id, Number(grams) || 0); }, [grams, container.id]);
 
   const serve = () => {
     const g = Number(grams);
@@ -34,10 +38,14 @@ export function ContainerCard({ container, defaultMeal, disabledReason, busy, on
   };
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-3xl border border-line bg-white shadow-card">
+    <article className={`flex flex-col overflow-hidden rounded-3xl border bg-white shadow-card ${selected ? "border-leaf ring-2 ring-leaf/60" : "border-line"}`}>
       <div className="relative h-32">
         <FoodVisual container={container} />
-        <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-ink shadow-sm">
+        <span className="absolute left-3 top-3 flex items-center gap-2 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-ink shadow-sm">
+          {food && onToggleSelect && (
+            <input type="checkbox" checked={selected} onChange={() => onToggleSelect(container.id)} disabled={!container.is_enabled}
+              className="h-4 w-4 accent-canopy" aria-label={`Select ${food.name}`} />
+          )}
           {container.label} · servo {container.servo_channel}
         </span>
         <button onClick={() => onConfigure(container)} aria-label={`Configure ${container.label}`}
@@ -80,8 +88,15 @@ export function ContainerCard({ container, defaultMeal, disabledReason, busy, on
               </label>
             </div>
             {error && <p className="mt-2 text-sm text-alert" role="alert">{error}</p>}
-            <Button className="mt-3" icon={Gauge} loading={busy} disabled={!!disabledReason || !container.is_enabled}
-              onClick={serve} aria-label={`Serve ${food.name}`}>Serve</Button>
+            <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
+              <Button icon={Gauge} loading={busy} disabled={!!disabledReason || !container.is_enabled}
+                onClick={serve} aria-label={`Serve ${food.name}`}>Serve</Button>
+              {onManual && (
+                <Button variant="secondary" icon={Hand} disabled={!!disabledReason || !container.is_enabled || busy}
+                  onClick={() => onManual(container, meal)} aria-label={`Open and hold ${food.name}`}
+                  title="Open the gate and keep it open until you press Close">Open &amp; hold</Button>
+              )}
+            </div>
             {disabledReason && <p className="mt-2 text-xs text-slate">{disabledReason}</p>}
             {container.learned_inflight_g != null && (
               <p className="mt-2 text-[11px] text-slate-light">Learned: closes {container.learned_inflight_g} g early for this food.</p>

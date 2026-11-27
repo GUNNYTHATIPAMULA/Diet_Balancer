@@ -12,7 +12,7 @@ from app.models.enums import (ACTIVE_COMMAND_STATUSES, CommandStatus, CommandTyp
 from app.models.user import User
 from app.repositories import devices as device_repo
 from app.repositories import users as user_repo
-from app.schemas.meal_plan import MealPlanCreate, MealPlanItem, MealPlanOut, ServeMealIn
+from app.schemas.meal_plan import ManualMealIn, MealPlanCreate, MealPlanItem, MealPlanOut, ServeMealIn
 from app.services import dispenser_service, meal_service, profile_service
 from app.services.meal_planner import PlanFood, nutrition_for, plan_meal
 from app.services.recommendation_service import ALLOWED_DIET_TYPES
@@ -252,3 +252,34 @@ def stop(db: Session, user: User, plan_id: uuid.UUID) -> MealPlanOut:
     db.commit()
     db.refresh(plan)
     return plan_out(db, plan)
+
+
+def serve_selected(db: Session, user: User, data: ManualMealIn) -> MealPlanOut:
+    """Serve the containers the user ticked, one after another, with the grams they chose."""
+    device = device_repo.get_owned(db, data.device_id, user.id)
+    if device is None:
+        raise NotFoundError("Device not found.")
+    chosen = [i for i in data.items if i.grams > 0]
+    if not chosen:
+        raise ValidationFailedError("Choose at least one container and an amount.", code="empty_meal")
+    if len({i.container_id for i in chosen}) != len(chosen):
+        raise ValidationFailedError("Each container can be chosen once.", code="duplicate_container")
+    items = []
+    for i in chosen:
+        c = device_repo.get_container(db, device.id, i.container_id)
+        if c is None:
+            raise NotFoundError("Container not found.")
+        if c.food is None:
+            raise ValidationFailedError(f"{c.label} has no food assigned.", code="container_without_food")
+        items.append({"container_id": str(c.id), "container_label": c.label, "slot_number": c.slot_number,
+                      "food_id": str(c.food.id), "food_name": c.food.name, "categories": list(c.food.categories or []),
+                      "grams": float(i.grams), "nutrition": nutrition_for(_per100(c.food), float(i.grams)),
+                      "reasons": ["Chosen by you"]})
+    plan = MealPlan(user_id=user.id, device_id=device.id, status=MealPlanStatus.proposed, meal_type=data.meal_type,
+                    consumed_on=data.consumed_on or date.today(), engine="manual_selection", items=items,
+                    totals={k: round(sum(it["nutrition"][k] for it in items), 1)
+                            for k in ("kcal", "protein", "carbs", "fat", "fiber")},
+                    explanation=["Served the containers you selected."], targets={})
+    db.add(plan)
+    db.flush()
+    return serve(db, user, plan.id, ServeMealIn())

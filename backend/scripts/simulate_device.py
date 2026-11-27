@@ -116,7 +116,10 @@ def main() -> None:
             pr = client.post(f"{base}/devices/{args.device_id}/commands/{cid}/progress", headers=hdr,
                              json={"weight_g": round(start + dispensed, 1), "phase": "dispensing"})
             if pr.json().get("abort"):
-                status, err = "cancelled", pr.json().get("reason")
+                if cmd.get("manual") and pr.json().get("reason") == "manual_close":
+                    status, err = "completed", None   # manual serve: Close is a normal finish
+                else:
+                    status, err = "cancelled", pr.json().get("reason")
                 break
             if (time.monotonic() - t0) * 1000 > s["max_duration_ms"]:
                 status, err = "failed", "timeout"
@@ -125,7 +128,7 @@ def main() -> None:
             dispensed += random.uniform(0.6, 1.0) * s["inflight_g"]  # food still in flight lands
         time.sleep(1.0)
         scale = start + dispensed
-        if status == "completed" and dispensed < target - s["tolerance_g"]:
+        if status == "completed" and not cmd.get("manual") and dispensed < target - s["tolerance_g"]:
             status, err = "failed", "under_target"
         body = {"status": status, "start_weight_g": round(start, 1), "final_weight_g": round(scale, 1),
                 "dispensed_weight_g": round(dispensed, 1), "duration_ms": int((time.monotonic() - t0) * 1000),

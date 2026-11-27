@@ -52,3 +52,11 @@ class ServeItem(BaseModel):
 
 class ServeMealIn(BaseModel):
     items: list[ServeItem] | None = Field(default=None, description="Adjusted grams; omit to serve as planned.")
+
+
+class ManualMealIn(BaseModel):
+    """Serve the containers the user selected, with the grams they chose (no planner)."""
+    device_id: uuid.UUID
+    meal_type: MealType
+    consumed_on: date | None = None
+    items: list[ServeItem] = Field(min_length=1, max_length=16)

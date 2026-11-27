@@ -194,6 +194,7 @@ class DeviceCommandOut(BaseModel):
     command_id: uuid.UUID
     type: CommandType
     label: str | None = None             # short ASCII food name for the OLED
+    manual: bool = False                 # keep open until "stop", then report the measured weight
     meal_position: int | None = None
     meal_total: int | None = None
     target_weight_g: float | None
@@ -255,6 +256,9 @@ class CommandCreate(BaseModel):
     command_type: CommandType = CommandType.dispense
     container_id: uuid.UUID | None = None
     target_weight_g: float | None = Field(default=None, gt=0)
+    # Manual serve: the gate stays open until the user presses "Close" (or a safety limit),
+    # then the MEASURED weight is logged. No target needed.
+    manual: bool = False
     meal_type: MealType | None = None
     consumed_on: date | None = None
     log_to_meals: bool = True
@@ -264,7 +268,7 @@ class CommandCreate(BaseModel):
         if self.command_type == CommandType.dispense:
             if self.container_id is None:
                 raise ValueError("Choose a container to dispense from.")
-            if self.target_weight_g is None:
+            if self.target_weight_g is None and not self.manual:
                 raise ValueError("Enter how many grams to dispense.")
             if self.log_to_meals and self.meal_type is None:
                 raise ValueError("Choose which meal to log this food under.")
@@ -303,6 +307,7 @@ class CommandOut(BaseModel):
     meal_entry_id: uuid.UUID | None
     meal_plan_id: uuid.UUID | None = None
     sequence: int | None = None
+    manual: bool = False
     tolerance_percent: float | None = None
     tolerance_g: float | None = None
     difference_g: float | None = None
