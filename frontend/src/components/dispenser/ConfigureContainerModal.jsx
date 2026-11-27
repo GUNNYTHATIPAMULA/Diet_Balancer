@@ -68,8 +68,7 @@ export function ConfigureContainerModal({ open, onClose, device, container, onSa
   const [allergens, setAllergens] = useState([]);
   const [photo, setPhoto] = useState(null);       // data URL of a new photo
   const [removePhoto, setRemovePhoto] = useState(false);
-  const [hw, setHw] = useState({ slot_number: "", servo_channel: "", open_angle: "70", closed_angle: "0", is_enabled: true });
-  const [hwOpen, setHwOpen] = useState(false);
+  const [hw, setHw] = useState({ slot_number: "", servo_channel: "", open_angle: "0", closed_angle: "70", is_enabled: true });  const [hwOpen, setHwOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
   const isNew = !container;
@@ -91,8 +90,7 @@ export function ConfigureContainerModal({ open, onClose, device, container, onSa
       const servo = [0, 1, 2, 3, 4, 5, 6, 7].find((n) => !usedServos.includes(n)) ?? 0;
       setLabel(`Container ${slot}`);
       setQuery("");
-      setHw({ slot_number: String(slot), servo_channel: String(servo), open_angle: "70", closed_angle: "0", is_enabled: true });
-      setHwOpen(true);
+      setHw({ slot_number: String(slot), servo_channel: String(servo), open_angle: "0", closed_angle: "70", is_enabled: true });      setHwOpen(true);
     }
   }, [open, container?.id]);
 
