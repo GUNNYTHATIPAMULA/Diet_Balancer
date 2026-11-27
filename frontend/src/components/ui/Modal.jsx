@@ -3,10 +3,16 @@ import { X } from "lucide-react";
 
 export function Modal({ open, onClose, title, description, children, footer, size = "md" }) {
   const panelRef = useRef(null);
+  // Always call the latest onClose without re-running the "dialog opened" logic.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Runs ONLY when the dialog opens or closes, not every time the page behind it redraws
+  // (otherwise the cursor jumps back to the first field while you're typing).
   useEffect(() => {
     if (!open) return undefined;
     const previous = document.activeElement;
-    const onKey = (e) => e.key === "Escape" && onClose();
+    const onKey = (e) => e.key === "Escape" && onCloseRef.current?.();
     document.addEventListener("keydown", onKey);
     const first = panelRef.current?.querySelector("input, select, textarea, button:not([data-close])");
     (first || panelRef.current)?.focus();
@@ -16,7 +22,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       document.body.style.overflow = "";
       previous?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   const width = { sm: "max-w-md", md: "max-w-lg", lg: "max-w-2xl" }[size];
